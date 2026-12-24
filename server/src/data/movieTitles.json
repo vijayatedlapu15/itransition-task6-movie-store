@@ -1,0 +1,99 @@
+
+{
+  "en-US": {
+    "templates": [
+      "The {adjective} {noun}",
+      "Beyond the {noun}",
+      "Shadows of {noun}",
+      "The {noun} of {noun}",
+      "Return of the {noun}",
+      "Secrets of the {noun}",
+      "Echoes of the {noun}",
+      "The Last {noun}",
+      "Rise of the {noun}",
+      "Whispers of the {noun}"
+    ],
+    "adjectives": [
+      "Forgotten",
+      "Hidden",
+      "Silent",
+      "Broken",
+      "Eternal",
+      "Lost",
+      "Dark",
+      "Golden",
+      "Final",
+      "Mystic",
+      "Frozen",
+      "Distant",
+      "Secret",
+      "Ancient",
+      "Infinite"
+    ],
+    "nouns": [
+      "Kingdom",
+      "Horizon",
+      "Empire",
+      "Destiny",
+      "Dreams",
+      "Legends",
+      "Darkness",
+      "Memories",
+      "Warrior",
+      "Journey",
+      "Revolution",
+      "Prophecy",
+      "Storm",
+      "Shadow",
+      "Universe",
+      "Paradise",
+      "Night",
+      "Freedom",
+      "Tomorrow",
+      "Silence"
+    ]
+  },
+  "de-DE": {
+    "templates": [
+      "Das Geheimnis von {place}",
+      "Die Legende von {place}",
+      "Schatten über {place}",
+      "Jenseits von {place}",
+      "Der Weg nach {place}",
+      "Die Rückkehr nach {place}",
+      "Das Vermächtnis von {place}",
+      "Ruf der {pluralNoun}",
+      "Im Herzen von {place}",
+      "Das Rätsel von {place}"
+    ],
+    "places": [
+      "Berlin",
+      "München",
+      "Hamburg",
+      "Bremen",
+      "Dresden",
+      "Frankfurt",
+      "Heidelberg",
+      "Stuttgart",
+      "Köln",
+      "Nürnberg",
+      "Europa",
+      "Bayern",
+      "Thüringen",
+      "Brandenburg",
+      "Sachsen"
+    ],
+    "pluralNouns": [
+      "Sterne",
+      "Schatten",
+      "Legenden",
+      "Träume",
+      "Geheimnisse",
+      "Krieger",
+      "Erinnerungen",
+      "Welten",
+      "Stimmen",
+      "Seelen"
+    ]
+  }
+}

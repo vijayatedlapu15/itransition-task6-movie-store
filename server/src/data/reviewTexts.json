@@ -1,0 +1,77 @@
+
+{
+  "en-US": {
+    "templates": [
+      "The movie was {adjective}.",
+      "The story was {adjective} from beginning to end.",
+      "I found the movie {adjective}.",
+      "I really enjoyed the {noun}.",
+      "The {noun} made the movie memorable.",
+      "My favorite part was the {noun}.",
+      "The movie kept me interested throughout.",
+      "I would definitely recommend this movie.",
+      "The {noun} added a lot to the movie.",
+      "Overall, it was an enjoyable experience."
+    ],
+    "adjectives": [
+      "exciting",
+      "emotional",
+      "beautiful",
+      "unpredictable",
+      "powerful",
+      "entertaining",
+      "inspiring",
+      "mysterious",
+      "impressive",
+      "memorable"
+    ],
+    "nouns": [
+      "story",
+      "soundtrack",
+      "ending",
+      "cinematography",
+      "characters",
+      "dialogue",
+      "visual effects",
+      "plot",
+      "performances",
+      "direction"
+    ]
+  },
+  "de-DE": {
+    "templates": [
+      "Der Film war {adjective}.",
+      "Die Geschichte war {adjective}.",
+      "Ich fand den Film wirklich {adjective}.",
+      "Die {noun} hat mir sehr gefallen.",
+      "Besonders gut fand ich die {noun}.",
+      "Die {noun} war wirklich gelungen.",
+      "Insgesamt war der Film {adjective}.",
+      "Der Film hat mich sehr beeindruckt.",
+      "Die {noun} hat den Film besonders gemacht.",
+      "Ich würde diesen Film weiterempfehlen."
+    ],
+    "adjectives": [
+      "spannend",
+      "bewegend",
+      "beeindruckend",
+      "überraschend",
+      "unterhaltsam",
+      "emotional",
+      "faszinierend",
+      "unvergesslich",
+      "interessant",
+      "mitreißend"
+    ],
+    "nouns": [
+      "Handlung",
+      "Musik",
+      "Geschichte",
+      "Inszenierung",
+      "Atmosphäre",
+      "Besetzung",
+      "Darstellung",
+      "Bildgestaltung"
+    ]
+  }
+}

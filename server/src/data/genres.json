@@ -1,0 +1,31 @@
+
+{
+  "en-US": [
+    "Action",
+    "Adventure",
+    "Comedy",
+    "Drama",
+    "Science Fiction",
+    "Fantasy",
+    "Horror",
+    "Thriller",
+    "Romance",
+    "Documentary",
+    "Crime",
+    "Animation"
+  ],
+  "de-DE": [
+    "Action",
+    "Abenteuer",
+    "Komödie",
+    "Drama",
+    "Science-Fiction",
+    "Fantasy",
+    "Horror",
+    "Thriller",
+    "Liebesfilm",
+    "Dokumentarfilm",
+    "Krimi",
+    "Animation"
+  ]
+}

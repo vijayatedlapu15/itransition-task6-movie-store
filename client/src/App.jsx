@@ -4,7 +4,8 @@ import { gsap } from "gsap";
 import { useInView } from "react-intersection-observer";
 import "./App.css";
 
-const API_URL = "http://localhost:5000/api/movies";
+const API_URL =
+  import.meta.env.VITE_API_URL || "http://localhost:5000/api/movies";
 const PAGE_SIZE = 10;
 
 

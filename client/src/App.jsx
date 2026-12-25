@@ -316,7 +316,7 @@ function TrailerPlayer({ movie }) {
             className={`trailer-video ${transitionClass}`}
             src={videoSrc}
             preload="auto"
-            poster={`/videos/optimized/${currentSegment.clip}`}
+            poster={`/videos/thumbnails/${currentSegment.clip.replace(".mp4", ".jpg")}`}
             playsInline
             onLoadedMetadata={handleVideoReady}
             onTimeUpdate={handleVideoTimeUpdate}

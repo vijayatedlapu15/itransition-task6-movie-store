@@ -1,13 +1,7 @@
-
-const seedrandom = require("seedrandom");
+﻿const seedrandom = require("seedrandom");
 
 const TRAILER_STYLES = [
-  "cinematic",
-  "glitch",
-  "neon",
-  "dramatic",
-  "minimal",
-  "retro",
+  "cinematic", "glitch", "neon", "dramatic", "minimal", "retro",
 ];
 
 const COLOR_PALETTES = [
@@ -22,22 +16,58 @@ const COLOR_PALETTES = [
 ];
 
 const ANIMATIONS = [
-  "zoom-in",
-  "zoom-out",
-  "slide-left",
-  "slide-right",
-  "rotate",
-  "fade",
-  "glitch",
+  "zoom-in", "zoom-out", "slide-left", "slide-right",
+  "rotate", "fade", "glitch",
 ];
 
+const TRANSITIONS = ["fade", "wipe", "flash", "zoom"];
+
+const VIDEO_CLIPS = Array.from(
+  { length: 27 },
+  (_, index) => `clip-${String(index + 1).padStart(2, "0")}.mp4`
+);
+
 function generateTrailer(seed, region, index, title) {
-  const random = seedrandom(
-    `${seed}:${region}:${index}:trailer`
-  );
+  const random = seedrandom(`${seed}:${region}:${index}:trailer`);
 
   const pick = (items) =>
     items[Math.floor(random() * items.length)];
+
+  const shuffledClips = [...VIDEO_CLIPS];
+
+  for (let i = shuffledClips.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [shuffledClips[i], shuffledClips[j]] = [
+      shuffledClips[j],
+      shuffledClips[i],
+    ];
+  }
+
+  const segmentCount = random() < 0.5 ? 2 : 3;
+  const selectedClips = shuffledClips.slice(0, segmentCount);
+  const baseDuration = 8 / segmentCount;
+  let elapsed = 0;
+
+  const segments = selectedClips.map((clip, segmentIndex) => {
+    const duration =
+      segmentIndex === segmentCount - 1
+        ? Number((8 - elapsed).toFixed(3))
+        : Number(baseDuration.toFixed(3));
+
+    const segment = {
+      clip,
+      start: 0,
+      duration,
+      playbackRate: Number((0.85 + random() * 0.5).toFixed(2)),
+      zoom: Number((1 + random() * 0.3).toFixed(2)),
+      brightness: Number((0.75 + random() * 0.5).toFixed(2)),
+      saturation: Number((0.8 + random() * 0.8).toFixed(2)),
+      transition: pick(TRANSITIONS),
+    };
+
+    elapsed += duration;
+    return segment;
+  });
 
   return {
     id: `${region}-${index}-trailer`,
@@ -51,7 +81,8 @@ function generateTrailer(seed, region, index, title) {
     rotation: Math.floor(random() * 31) - 15,
     titleDelay: Number((0.5 + random() * 2).toFixed(2)),
     particleCount: Math.floor(random() * 35) + 15,
-    transition: pick(["fade", "wipe", "flash", "zoom"]),
+    transition: pick(TRANSITIONS),
+    segments,
   };
 }
 

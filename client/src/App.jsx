@@ -9,33 +9,52 @@ const API_URL =
 const PAGE_SIZE = 10;
 
 
+
 function TrailerPlayer({ movie }) {
   const stageRef = useRef(null);
   const titleRef = useRef(null);
+  const videoRef = useRef(null);
   const particleRefs = useRef([]);
   const timelineRef = useRef(null);
+  const playingRef = useRef(false);
+
   const [playing, setPlaying] = useState(false);
+  const [segmentIndex, setSegmentIndex] = useState(0);
+  const [completed, setCompleted] = useState(false);
+  const [videoError, setVideoError] = useState(false);
+  const [transitionClass, setTransitionClass] = useState("");
 
   const trailer = movie.trailer;
+  const segments = trailer.segments || [];
+  const currentSegment = segments[segmentIndex];
+
+  const videoSrc = currentSegment
+    ? `/videos/optimized/${currentSegment.clip}`
+    : "";
+
+  const audioRef = useRef(null);
+
+  const audioSrc = "/audio/trailer-music.mp3";
 
   const particles = useMemo(() => {
-    let initialHash = 0;
+    const randomAt = (index, salt) => {
+      const value = `${trailer.id}:${index}:${salt}`;
 
-    for (const char of trailer.id) {
-      initialHash = (initialHash * 31 + char.charCodeAt(0)) >>> 0;
-    }
+      const hash = [...value].reduce(
+        (result, char) =>
+          Math.imul(result ^ char.charCodeAt(0), 16777619) >>> 0,
+        2166136261
+      );
 
-    return Array.from({ length: trailer.particleCount }, (_, index) => {
-      const hash =
-        (initialHash + Math.imul(index + 1, 1664525) + 1013904223) >>> 0;
+      return hash / 4294967296;
+    };
 
-      return {
-        id: index,
-        left: hash % 100,
-        top: (hash >>> 8) % 100,
-        size: 3 + ((hash >>> 16) % 8),
-      };
-    });
+    return Array.from({ length: trailer.particleCount }, (_, index) => ({
+      id: index,
+      left: 2 + randomAt(index, 1) * 96,
+      top: 2 + randomAt(index, 2) * 96,
+      size: 3 + Math.floor(randomAt(index, 3) * 6),
+    }));
   }, [trailer.id, trailer.particleCount]);
 
   useEffect(() => {
@@ -43,147 +62,98 @@ function TrailerPlayer({ movie }) {
 
     particleRefs.current = [];
 
-    const timeline = gsap.timeline({
-      paused: true,
-      onComplete: () => setPlaying(false),
-    });
+    const timeline = gsap.timeline({ paused: true });
 
     const animationSettings = {
       "zoom-in": {
-        from: { scale: trailer.zoom, autoAlpha: 0 },
-        to: { scale: 1, autoAlpha: 1 },
-        ease: "power3.out",
+        from: { scale: 0.5, opacity: 0 },
+        to: { scale: 1, opacity: 1 },
       },
       "zoom-out": {
-        from: { scale: 0.3, autoAlpha: 0 },
-        to: { scale: 1, autoAlpha: 1 },
-        ease: "power3.out",
+        from: { scale: 1.6, opacity: 0 },
+        to: { scale: 1, opacity: 1 },
       },
       "slide-left": {
-        from: { x: 450, autoAlpha: 0 },
-        to: { x: 0, autoAlpha: 1 },
-        ease: "power3.out",
+        from: { x: 180, opacity: 0 },
+        to: { x: 0, opacity: 1 },
       },
       "slide-right": {
-        from: { x: -450, autoAlpha: 0 },
-        to: { x: 0, autoAlpha: 1 },
-        ease: "power3.out",
+        from: { x: -180, opacity: 0 },
+        to: { x: 0, opacity: 1 },
       },
       rotate: {
-        from: {
-          rotation: trailer.rotation * 2 || 30,
-          scale: 0.5,
-          autoAlpha: 0,
-        },
-        to: { rotation: 0, scale: 1, autoAlpha: 1 },
-        ease: "back.out(1.7)",
+        from: { rotation: -12, scale: 0.8, opacity: 0 },
+        to: { rotation: 0, scale: 1, opacity: 1 },
       },
       fade: {
-        from: { autoAlpha: 0 },
-        to: { autoAlpha: 1 },
-        ease: "power2.out",
+        from: { opacity: 0 },
+        to: { opacity: 1 },
       },
       glitch: {
-        from: { x: 25, skewX: 15, autoAlpha: 0 },
-        to: { x: 0, skewX: 0, autoAlpha: 1 },
-        ease: "steps(5)",
+        from: {
+          x: -15,
+          skewX: 15,
+          opacity: 0,
+          filter: "blur(8px)",
+        },
+        to: {
+          x: 0,
+          skewX: 0,
+          opacity: 1,
+          filter: "blur(0px)",
+          duration: 0.8,
+        },
       },
     };
 
     const selectedAnimation =
-      animationSettings[trailer.animation] || animationSettings.fade;
+      animationSettings[trailer.animation] ||
+      animationSettings.fade;
 
-    // Stage transition
-    if (trailer.transition === "wipe") {
-      timeline.fromTo(
-        stageRef.current,
-        {
-          filter: "brightness(0.25)",
-          clipPath: "inset(0 100% 0 0)",
-        },
-        {
-          filter: "brightness(1)",
-          clipPath: "inset(0 0% 0 0)",
-          duration: 0.8,
-          ease: "power2.inOut",
-        }
-      );
-    } else if (trailer.transition === "flash") {
-      timeline.fromTo(
-        stageRef.current,
-        { filter: "brightness(2.5)" },
-        { filter: "brightness(1)", duration: 0.8 }
-      );
-    } else if (trailer.transition === "zoom") {
-      timeline.fromTo(
-        stageRef.current,
-        { scale: 1.2, filter: "brightness(0.3)" },
-        {
-          scale: 1,
-          filter: "brightness(1)",
-          duration: 0.8,
-          ease: "power2.out",
-        }
-      );
-    } else {
-      timeline.fromTo(
-        stageRef.current,
-        { filter: "brightness(0.25)" },
-        { filter: "brightness(1)", duration: 0.8 }
-      );
-    }
+    const titleDuration = Math.max(
+      0.5,
+      1.4 / trailer.speed
+    );
 
-    // Different title animation for every generated trailer
     timeline.fromTo(
       titleRef.current,
       selectedAnimation.from,
       {
         ...selectedAnimation.to,
-        duration: 1.4 / trailer.speed,
-        ease: selectedAnimation.ease,
+        duration: titleDuration,
+        ease: "power3.out",
+        visibility: "visible",
       },
       trailer.titleDelay
     );
 
-    // Animated particles
-    timeline.fromTo(
-      particleRefs.current,
-      { y: 90, autoAlpha: 0, scale: 0.2 },
-      {
-        y: -100,
-        autoAlpha: 0.8,
-        scale: 1,
-        duration: 2.5 / trailer.speed,
-        stagger: 0.07,
-        ease: "power2.out",
-      },
-      0.5
-    );
+    particleRefs.current.forEach((particle) => {
+      if (!particle) return;
 
-    // Title highlight
+      timeline.fromTo(
+        particle,
+        {
+          y: 30,
+          opacity: 0,
+        },
+        {
+          y: -100,
+          opacity: 0.8,
+          duration: 2.5 / trailer.speed,
+          ease: "power1.out",
+        },
+        0
+      );
+    });
+
     timeline.to(
       titleRef.current,
       {
-        scale: 1.08,
-        duration: 1.2 / trailer.speed,
-        yoyo: true,
-        repeat: 1,
-        ease: "sine.inOut",
+        opacity: 0,
+        duration: 0.7,
+        ease: "power2.in",
       },
-      3.8
-    );
-
-    // Trailer ending
-    timeline.to(
-      titleRef.current,
-      { autoAlpha: 0, duration: 0.7 },
-      6.8
-    );
-
-    timeline.to(
-      stageRef.current,
-      { filter: "brightness(0.15)", duration: 0.7 },
-      7.1
+      Math.max(0, trailer.duration - 1.2)
     );
 
     timelineRef.current = timeline;
@@ -194,26 +164,139 @@ function TrailerPlayer({ movie }) {
     };
   }, [trailer]);
 
-  function playTrailer() {
-    const timeline = timelineRef.current;
+  useEffect(() => {
+    playingRef.current = playing;
 
-    if (!timeline) return;
+    const video = videoRef.current;
 
-    if (timeline.progress() >= 1) {
-      timeline.restart();
+    if (!video) return;
+
+    if (playing) {
+      if (video.readyState >= 1) {
+        video.play().catch(() => {
+          setVideoError(true);
+          setPlaying(false);
+        });
+      }
     } else {
-      timeline.play();
+      video.pause();
+    }
+  }, [playing, segmentIndex]);
+
+  function finishTrailer() {
+    playingRef.current = false;
+
+    if (videoRef.current) {
+      videoRef.current.pause();
     }
 
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
+    }
+
+    timelineRef.current?.pause();
+    setPlaying(false);
+    setCompleted(true);
+  }
+
+  function applySegmentTransition() {
+    const transition = currentSegment?.transition || "fade";
+
+    setTransitionClass(`transition-${transition}`);
+  }
+
+  function handleVideoReady() {
+    const video = videoRef.current;
+
+    if (!video || !currentSegment) return;
+
+    applySegmentTransition();
+    video.currentTime = currentSegment.start || 0;
+    video.playbackRate = currentSegment.playbackRate || 1;
+
+    video.style.filter = `
+    brightness(${currentSegment.brightness || 1})
+    saturate(${currentSegment.saturation || 1})
+  `;
+
+    const segmentZoom = currentSegment.zoom || 1;
+    const trailerZoom = trailer.zoom || 1;
+
+    const combinedZoom = Math.min(
+      segmentZoom * trailerZoom,
+      2.8
+    );
+
+    const rotation = trailer.rotation || 0;
+
+    video.style.transform = `
+    scale(${combinedZoom})
+    rotate(${rotation}deg)
+  `;
+
+    if (playingRef.current) {
+      video.play().catch(() => {
+        setVideoError(true);
+        setPlaying(false);
+      });
+    }
+  }
+
+  function handleVideoTimeUpdate() {
+    const video = videoRef.current;
+
+    if (!video || !currentSegment || !playingRef.current) {
+      return;
+    }
+
+    const segmentEnd =
+      (currentSegment.start || 0) +
+      currentSegment.duration * video.playbackRate;
+
+    if (video.currentTime >= segmentEnd - 0.08) {
+      if (segmentIndex < segments.length - 1) {
+        setSegmentIndex((previous) => previous + 1);
+      } else {
+        finishTrailer();
+      }
+    }
+  }
+
+  function playTrailer() {
+    if (!segments.length) return;
+
+    setVideoError(false);
+
+    if (completed) {
+      setSegmentIndex(0);
+      setCompleted(false);
+
+      if (audioRef.current) {
+        audioRef.current.currentTime = 0;
+      }
+
+      timelineRef.current?.restart();
+    } else {
+      timelineRef.current?.play();
+    }
+
+    if (audioRef.current) {
+      audioRef.current.volume = 0.3;
+      audioRef.current.play().catch((error) => {
+        console.warn("Background music could not be played:", error);
+      });
+    }
+
+    playingRef.current = true;
     setPlaying(true);
   }
 
   function pauseTrailer() {
-    const timeline = timelineRef.current;
-
-    if (!timeline) return;
-
-    timeline.pause();
+    playingRef.current = false;
+    videoRef.current?.pause();
+    audioRef.current?.pause();
+    timelineRef.current?.pause();
     setPlaying(false);
   }
 
@@ -226,6 +309,30 @@ function TrailerPlayer({ movie }) {
           background: `linear-gradient(135deg, ${trailer.palette.join(", ")})`,
         }}
       >
+        {currentSegment && (
+          <video
+            key={videoSrc}
+            ref={videoRef}
+            className={`trailer-video ${transitionClass}`}
+            src={videoSrc}
+            preload="auto"
+            poster={`/videos/optimized/${currentSegment.clip}`}
+            playsInline
+            onLoadedMetadata={handleVideoReady}
+            onTimeUpdate={handleVideoTimeUpdate}
+            onError={() => setVideoError(true)}
+          />
+        )}
+
+        <audio
+          ref={audioRef}
+          src={audioSrc}
+          preload="auto"
+          loop
+        />
+
+        <div className="trailer-video-overlay" />
+
         {particles.map((particle, index) => (
           <span
             key={particle.id}
@@ -236,22 +343,20 @@ function TrailerPlayer({ movie }) {
             style={{
               left: `${particle.left}%`,
               top: `${particle.top}%`,
-              width: particle.size,
-              height: particle.size,
+              width: `${particle.size}px`,
+              height: `${particle.size}px`,
             }}
           />
         ))}
 
         <div className="trailer-title" ref={titleRef}>
-          {trailer.transition === "flash" && (
-            <span className="trailer-eyebrow">
-              A CINEMATIC EXPERIENCE
-            </span>
-          )}
-
           <h2>{movie.title}</h2>
-          <span className="trailer-subtitle">COMING SOON</span>
         </div>
+        {!playing && (
+          <div className="trailer-poster-title">
+            <h2>{movie.title}</h2>
+          </div>
+        )}
 
         <span className="trailer-duration">00:08</span>
       </div>
@@ -260,18 +365,32 @@ function TrailerPlayer({ movie }) {
         <span>Generated cinematic trailer · 8 seconds</span>
 
         {!playing ? (
-          <button className="play-button" onClick={playTrailer}>
-            ▶ Play trailer
+          <button
+            className="play-button"
+            onClick={playTrailer}
+            disabled={!segments.length}
+          >
+            {completed ? "Replay trailer" : "Play trailer"}
           </button>
         ) : (
-          <button className="play-button" onClick={pauseTrailer}>
-            Ⅱ Pause
+          <button
+            className="play-button"
+            onClick={pauseTrailer}
+          >
+            Pause
           </button>
         )}
       </div>
+
+      {videoError && (
+        <p className="trailer-error">
+          Unable to play this trailer. Please check the video files.
+        </p>
+      )}
     </div>
   );
 }
+
 
 
 function MovieDetails({ movie }) {

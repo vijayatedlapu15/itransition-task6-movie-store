@@ -4,63 +4,303 @@ import { gsap } from "gsap";
 import { useInView } from "react-intersection-observer";
 import "./App.css";
 
-const API_URL =
-  import.meta.env.VITE_API_URL || "http://localhost:5000/api/movies";
+const API_URL = (
+  import.meta.env.VITE_API_URL || "http://localhost:5000/api/movies"
+).replace(/\/+$/, "");
 const PAGE_SIZE = 10;
 
+async function parseJsonResponse(response, fallbackMessage) {
+  const contentType = response.headers?.get?.("content-type") || "";
+  if (contentType && !contentType.includes("application/json")) {
+    throw new Error(fallbackMessage);
+  }
 
+  try {
+    return await response.json();
+  } catch {
+    throw new Error(fallbackMessage);
+  }
+}
+
+function getParticleHash(seed, index, salt) {
+  const value = `${salt}:${seed}:${index}:${salt}`;
+  let hash = 2166136261;
+  for (let i = 0; i < value.length; i++) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  // MurmurHash3 fmix32 finalizer so nearby salts/indexes have uncorrelated outputs
+  hash ^= hash >>> 16;
+  hash = Math.imul(hash, 2246822507);
+  hash ^= hash >>> 13;
+  hash = Math.imul(hash, 3266489909);
+  hash ^= hash >>> 16;
+  return (hash >>> 0) / 4294967296;
+}
+
+function buildParticlePath(trailerId, index) {
+  const modeRoll = getParticleHash(trailerId, index, "mode");
+  const radius = 5 + getParticleHash(trailerId, index, "radius") * 5;
+  const secondaryScale = 0.65 + getParticleHash(trailerId, index, "scale2") * 0.45;
+  const sway = (getParticleHash(trailerId, index, "sway") - 0.5) * 4;
+  const sign = getParticleHash(trailerId, index, "sign") < 0.5 ? -1 : 1;
+
+  if (modeRoll < 0.22) {
+    // Primarily horizontal (left or right) with gentle vertical float
+    return [
+      { x: sign * radius, y: sway, scale: 1.08 },
+      { x: sign * radius * 0.3, y: -sway * 1.1, scale: 0.92 },
+      { x: -sign * radius * 0.45, y: sway * 0.4, scale: 0.85 },
+    ];
+  }
+
+  if (modeRoll < 0.44) {
+    // Primarily vertical (up or down) with gentle horizontal sway
+    return [
+      { x: sway, y: sign * radius, scale: 1.08 },
+      { x: -sway * 1.1, y: sign * radius * 0.25, scale: 0.92 },
+      { x: sway * 0.4, y: -sign * radius * 0.45, scale: 0.85 },
+    ];
+  }
+
+  // Gentle curved local floating arc across full 360 degrees
+  const angle = getParticleHash(trailerId, index, "angle") * Math.PI * 2;
+  const turn =
+    (getParticleHash(trailerId, index, "turnDir") < 0.5 ? -1 : 1) *
+    (Math.PI * 0.45 + getParticleHash(trailerId, index, "turnAmt") * Math.PI * 0.35);
+  const angle2 = angle + turn;
+  const angle3 = angle2 + turn * 0.85;
+
+  return [
+    {
+      x: Math.cos(angle) * radius,
+      y: Math.sin(angle) * radius,
+      scale: 1.1,
+    },
+    {
+      x: Math.cos(angle2) * radius * secondaryScale,
+      y: Math.sin(angle2) * radius * secondaryScale,
+      scale: 0.95,
+    },
+    {
+      x: Math.cos(angle3) * radius * 0.4,
+      y: Math.sin(angle3) * radius * 0.4,
+      scale: 0.82,
+    },
+  ];
+}
 
 function TrailerPlayer({ movie }) {
   const stageRef = useRef(null);
   const titleRef = useRef(null);
   const videoRef = useRef(null);
+  const audioRef = useRef(null);
   const particleRefs = useRef([]);
   const timelineRef = useRef(null);
   const playingRef = useRef(false);
+  const completedRef = useRef(false);
+  const segmentIndexRef = useRef(0);
+  const segmentSwitchingRef = useRef(false);
+  const playbackSessionRef = useRef(0);
 
   const [playing, setPlaying] = useState(false);
+  const [hasStarted, setHasStarted] = useState(false);
   const [segmentIndex, setSegmentIndex] = useState(0);
   const [completed, setCompleted] = useState(false);
   const [videoError, setVideoError] = useState(false);
   const [transitionClass, setTransitionClass] = useState("");
 
   const trailer = movie.trailer;
-  const segments = trailer.segments || [];
+  const trailerId = trailer.id;
+  const trailerDuration = Math.max(1, Number(trailer.duration) || 8);
+  const trailerSpeed = Math.max(0.5, Number(trailer.speed) || 1);
+  const trailerAnimation = trailer.animation || "fade";
+  const trailerTitleDelay = Math.max(0, Number(trailer.titleDelay) || 0);
+  const trailerParticleCount = Math.max(0, Number(trailer.particleCount) || 0);
+  const trailerZoom = Number(trailer.zoom) || 1;
+  const trailerRotation = Number(trailer.rotation) || 0;
+  const trailerDefaultTransition = trailer.transition || "fade";
+  const palette =
+    Array.isArray(trailer.palette) && trailer.palette.length > 0
+      ? trailer.palette
+      : ["#0f0c29", "#302b63", "#24243e"];
+
+  const segments = useMemo(
+    () => (Array.isArray(trailer.segments) ? trailer.segments : []),
+    [trailer.segments]
+  );
   const currentSegment = segments[segmentIndex];
 
   const videoSrc = currentSegment
     ? `/videos/optimized/${currentSegment.clip}`
     : "";
-
-  const audioRef = useRef(null);
-
+  const posterSrc = currentSegment
+    ? `/videos/thumbnails/${currentSegment.clip.replace(".mp4", ".jpg")}`
+    : "";
   const audioSrc = "/audio/trailer-music.mp3";
 
-  const particles = useMemo(() => {
-    const randomAt = (index, salt) => {
-      const value = `${trailer.id}:${index}:${salt}`;
+  const durationSeconds = Math.max(1, Math.round(trailerDuration));
+  const formattedDuration = `00:${String(durationSeconds).padStart(2, "0")}`;
 
-      const hash = [...value].reduce(
-        (result, char) =>
-          Math.imul(result ^ char.charCodeAt(0), 16777619) >>> 0,
-        2166136261
-      );
+  const particles = useMemo(
+    () =>
+      Array.from({ length: trailerParticleCount }, (_, index) => {
+        const waypoints = buildParticlePath(trailerId, index).map((point) => ({
+          x: Number(point.x.toFixed(2)),
+          y: Number(point.y.toFixed(2)),
+          scale: Number(point.scale.toFixed(2)),
+        }));
+        const fadeInDelay = Number(
+          (getParticleHash(trailerId, index, "inDelay") * 0.14).toFixed(2)
+        );
+        const fadeInDuration = Number(
+          (0.25 + getParticleHash(trailerId, index, "inDur") * 0.2).toFixed(2)
+        );
+        const leg1Fraction = Number(
+          (0.3 + getParticleHash(trailerId, index, "leg1") * 0.12).toFixed(2)
+        );
+        const leg2Fraction = Number(
+          (0.3 + getParticleHash(trailerId, index, "leg2") * 0.12).toFixed(2)
+        );
+        const minOpacity = Number(
+          (0.24 + getParticleHash(trailerId, index, "minOp") * 0.1).toFixed(2)
+        );
+        const maxOpacity = Number(
+          (0.42 + getParticleHash(trailerId, index, "maxOp") * 0.16).toFixed(2)
+        );
+        const shimmerCycles =
+          getParticleHash(trailerId, index, "shimmer") < 0.5 ? 2 : 3;
 
-      return hash / 4294967296;
-    };
+        return {
+          id: `${trailerId}-particle-${index}`,
+          left: Number(
+            (6 + getParticleHash(trailerId, index, "left") * 88).toFixed(2)
+          ),
+          top: Number(
+            (8 + getParticleHash(trailerId, index, "top") * 84).toFixed(2)
+          ),
+          size: 2 + Math.floor(getParticleHash(trailerId, index, "size") * 3),
+          waypoints,
+          fadeInDelay,
+          fadeInDuration,
+          leg1Fraction,
+          leg2Fraction,
+          minOpacity,
+          maxOpacity,
+          shimmerCycles,
+        };
+      }),
+    [trailerId, trailerParticleCount]
+  );
 
-    return Array.from({ length: trailer.particleCount }, (_, index) => ({
-      id: index,
-      left: 2 + randomAt(index, 1) * 96,
-      top: 2 + randomAt(index, 2) * 96,
-      size: 3 + Math.floor(randomAt(index, 3) * 6),
-    }));
-  }, [trailer.id, trailer.particleCount]);
+  function stopAudio({ reset = false } = {}) {
+    const audio = audioRef.current;
+    if (!audio) return;
+
+    audio.pause();
+    audio.loop = false;
+
+    if (reset) {
+      try {
+        audio.currentTime = 0;
+      } catch {
+        // Ignore seek errors before audio metadata is loaded
+      }
+    }
+  }
+
+  function startAudio(reset = false) {
+    const audio = audioRef.current;
+    if (!audio) return;
+
+    const sessionId = playbackSessionRef.current;
+    audio.loop = false;
+    audio.volume = 0.3;
+
+    if (reset) {
+      try {
+        audio.currentTime = 0;
+      } catch {
+        // Ignore seek errors before audio metadata is loaded
+      }
+    }
+
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.catch === "function") {
+      playPromise.catch((error) => {
+        if (sessionId !== playbackSessionRef.current) return;
+        console.warn("Background music could not be played:", error);
+      });
+    }
+  }
+
+  function applySegmentVisuals(video, segment) {
+    if (!video || !segment) return;
+
+    video.playbackRate = segment.playbackRate || 1;
+    video.style.filter = `brightness(${segment.brightness || 1}) saturate(${
+      segment.saturation || 1
+    })`;
+
+    const radians = Math.abs(trailerRotation) * (Math.PI / 180);
+    const rect = stageRef.current?.getBoundingClientRect();
+    const aspect =
+      rect && rect.width > 0 && rect.height > 0
+        ? rect.width / rect.height
+        : 16 / 9;
+
+    const coverScale =
+      trailerRotation === 0
+        ? 1
+        : Math.max(
+            Math.cos(radians) + aspect * Math.sin(radians),
+            Math.cos(radians) + (1 / aspect) * Math.sin(radians)
+          );
+
+    const segmentZoom = segment.zoom || 1;
+    const combinedZoom = Math.min(
+      Math.max(segmentZoom * trailerZoom, coverScale),
+      2.8
+    );
+
+    video.style.transform = `scale(${combinedZoom.toFixed(
+      3
+    )}) rotate(${trailerRotation}deg)`;
+  }
+
+  function handlePlaybackFailure() {
+    playbackSessionRef.current += 1;
+    playingRef.current = false;
+    completedRef.current = false;
+    segmentSwitchingRef.current = false;
+
+    videoRef.current?.pause();
+    stopAudio({ reset: true });
+    timelineRef.current?.pause(0);
+
+    setTransitionClass("");
+    setVideoError(true);
+    setPlaying(false);
+    setHasStarted(false);
+  }
+
+  function attemptVideoPlay(video, sessionId) {
+    if (!video) return;
+
+    const playPromise = video.play();
+    if (playPromise && typeof playPromise.catch === "function") {
+      playPromise.catch(() => {
+        if (sessionId !== playbackSessionRef.current) return;
+        handlePlaybackFailure();
+      });
+    }
+  }
 
   useEffect(() => {
     if (!stageRef.current || !titleRef.current) return;
 
-    particleRefs.current = [];
+    const videoElement = videoRef.current;
+    const audioElement = audioRef.current;
 
     const timeline = gsap.timeline({ paused: true });
 
@@ -101,18 +341,18 @@ function TrailerPlayer({ movie }) {
           skewX: 0,
           opacity: 1,
           filter: "blur(0px)",
-          duration: 0.8,
         },
       },
     };
 
     const selectedAnimation =
-      animationSettings[trailer.animation] ||
-      animationSettings.fade;
+      animationSettings[trailerAnimation] || animationSettings.fade;
 
-    const titleDuration = Math.max(
-      0.5,
-      1.4 / trailer.speed
+    const titleDuration = Math.max(0.5, 1.4 / trailerSpeed);
+    const titleFadeOutStart = Math.max(0, trailerDuration - 1.2);
+    const clampedTitleDelay = Math.min(
+      trailerTitleDelay,
+      Math.max(0, titleFadeOutStart - 0.5)
     );
 
     timeline.fromTo(
@@ -124,25 +364,101 @@ function TrailerPlayer({ movie }) {
         ease: "power3.out",
         visibility: "visible",
       },
-      trailer.titleDelay
+      clampedTitleDelay
     );
 
-    particleRefs.current.forEach((particle) => {
-      if (!particle) return;
+    const fadeOutDuration = Math.min(0.55, trailerDuration * 0.12);
+    const particleFadeOutStart = Math.max(0.5, trailerDuration - fadeOutDuration);
 
+    particles.forEach((particle, index) => {
+      const element = particleRefs.current[index];
+      if (!element) return;
+
+      const [wp1, wp2, wp3] = particle.waypoints;
+      const leg1Duration = Number((trailerDuration * particle.leg1Fraction).toFixed(3));
+      const leg2Duration = Number((trailerDuration * particle.leg2Fraction).toFixed(3));
+      const leg3Duration = Math.max(
+        0.4,
+        Number((trailerDuration - leg1Duration - leg2Duration).toFixed(3))
+      );
+
+      // Continuous independent local motion spanning [0, trailerDuration]
       timeline.fromTo(
-        particle,
+        element,
+        { x: 0, y: 0, scale: 0.85 },
         {
-          y: 30,
-          opacity: 0,
-        },
-        {
-          y: -100,
-          opacity: 0.8,
-          duration: 2.5 / trailer.speed,
-          ease: "power1.out",
+          x: wp1.x,
+          y: wp1.y,
+          scale: wp1.scale,
+          duration: leg1Duration,
+          ease: "sine.inOut",
         },
         0
+      );
+      timeline.to(
+        element,
+        {
+          x: wp2.x,
+          y: wp2.y,
+          scale: wp2.scale,
+          duration: leg2Duration,
+          ease: "sine.inOut",
+        },
+        leg1Duration
+      );
+      timeline.to(
+        element,
+        {
+          x: wp3.x,
+          y: wp3.y,
+          scale: wp3.scale,
+          duration: leg3Duration,
+          ease: "sine.inOut",
+        },
+        leg1Duration + leg2Duration
+      );
+
+      // Smooth appearance right from the start of playback
+      const inEnd = particle.fadeInDelay + particle.fadeInDuration;
+      timeline.fromTo(
+        element,
+        { opacity: 0 },
+        {
+          opacity: particle.maxOpacity,
+          duration: particle.fadeInDuration,
+          ease: "sine.out",
+        },
+        particle.fadeInDelay
+      );
+
+      // Subtle continuous visibility throughout the middle of the trailer (never dips to 0)
+      const shimmerWindow = Math.max(0, particleFadeOutStart - inEnd);
+      if (shimmerWindow > 0.4) {
+        const segmentDuration = shimmerWindow / particle.shimmerCycles;
+        for (let step = 0; step < particle.shimmerCycles; step++) {
+          const targetOpacity =
+            step % 2 === 0 ? particle.minOpacity : particle.maxOpacity;
+          timeline.to(
+            element,
+            {
+              opacity: targetOpacity,
+              duration: segmentDuration,
+              ease: "sine.inOut",
+            },
+            inEnd + step * segmentDuration
+          );
+        }
+      }
+
+      // Smooth fade-out right as the trailer finishes
+      timeline.to(
+        element,
+        {
+          opacity: 0,
+          duration: fadeOutDuration,
+          ease: "sine.inOut",
+        },
+        particleFadeOutStart
       );
     });
 
@@ -153,174 +469,248 @@ function TrailerPlayer({ movie }) {
         duration: 0.7,
         ease: "power2.in",
       },
-      Math.max(0, trailer.duration - 1.2)
+      titleFadeOutStart
     );
 
     timelineRef.current = timeline;
 
     return () => {
+      playbackSessionRef.current += 1;
+      playingRef.current = false;
+      completedRef.current = false;
+      segmentSwitchingRef.current = false;
+
+      videoElement?.pause();
+
+      if (audioElement) {
+        audioElement.pause();
+        audioElement.loop = false;
+        try {
+          audioElement.currentTime = 0;
+        } catch {
+          // Ignore seek errors before audio metadata is loaded
+        }
+      }
+
       timeline.kill();
       timelineRef.current = null;
     };
-  }, [trailer]);
+  }, [
+    trailerId,
+    trailerAnimation,
+    trailerDuration,
+    trailerSpeed,
+    trailerTitleDelay,
+    particles,
+  ]);
 
   useEffect(() => {
-    playingRef.current = playing;
-
-    const video = videoRef.current;
-
-    if (!video) return;
-
-    if (playing) {
-      if (video.readyState >= 1) {
-        video.play().catch(() => {
-          setVideoError(true);
-          setPlaying(false);
-        });
-      }
-    } else {
-      video.pause();
-    }
-  }, [playing, segmentIndex]);
+    segmentSwitchingRef.current = false;
+  }, [segmentIndex]);
 
   function finishTrailer() {
+    if (completedRef.current && !playingRef.current) return;
+
+    playbackSessionRef.current += 1;
     playingRef.current = false;
+    completedRef.current = true;
+    segmentSwitchingRef.current = false;
+    segmentIndexRef.current = 0;
 
-    if (videoRef.current) {
-      videoRef.current.pause();
+    const video = videoRef.current;
+    if (video) {
+      video.pause();
+      try {
+        video.currentTime = segments[0]?.start || 0;
+      } catch {
+        // Ignore seek errors before metadata is loaded
+      }
     }
 
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current.currentTime = 0;
-    }
+    stopAudio({ reset: true });
+    timelineRef.current?.pause(0);
 
-    timelineRef.current?.pause();
+    setTransitionClass("");
     setPlaying(false);
     setCompleted(true);
+    setSegmentIndex(0);
   }
 
   function applySegmentTransition() {
-    const transition = currentSegment?.transition || "fade";
-
+    const transition =
+      currentSegment?.transition || trailerDefaultTransition || "fade";
     setTransitionClass(`transition-${transition}`);
   }
 
   function handleVideoReady() {
     const video = videoRef.current;
-
     if (!video || !currentSegment) return;
 
-    applySegmentTransition();
-    video.currentTime = currentSegment.start || 0;
-    video.playbackRate = currentSegment.playbackRate || 1;
+    segmentSwitchingRef.current = false;
 
-    video.style.filter = `
-    brightness(${currentSegment.brightness || 1})
-    saturate(${currentSegment.saturation || 1})
-  `;
+    try {
+      video.currentTime = currentSegment.start || 0;
+    } catch {
+      // Ignore seek errors if clip is not seekable yet
+    }
 
-    const segmentZoom = currentSegment.zoom || 1;
-    const trailerZoom = trailer.zoom || 1;
-
-    const combinedZoom = Math.min(
-      segmentZoom * trailerZoom,
-      2.8
-    );
-
-    const rotation = trailer.rotation || 0;
-
-    video.style.transform = `
-    scale(${combinedZoom})
-    rotate(${rotation}deg)
-  `;
+    applySegmentVisuals(video, currentSegment);
 
     if (playingRef.current) {
-      video.play().catch(() => {
-        setVideoError(true);
-        setPlaying(false);
-      });
+      applySegmentTransition();
+      attemptVideoPlay(video, playbackSessionRef.current);
+    } else {
+      setTransitionClass("");
+    }
+  }
+
+  function moveToNextSegment() {
+    if (
+      !playingRef.current ||
+      completedRef.current ||
+      segmentSwitchingRef.current
+    ) {
+      return;
+    }
+
+    segmentSwitchingRef.current = true;
+
+    const currentIdx = segmentIndexRef.current;
+    if (currentIdx < segments.length - 1) {
+      const nextIdx = currentIdx + 1;
+      segmentIndexRef.current = nextIdx;
+      setTransitionClass("");
+      setSegmentIndex(nextIdx);
+    } else {
+      finishTrailer();
     }
   }
 
   function handleVideoTimeUpdate() {
     const video = videoRef.current;
-
-    if (!video || !currentSegment || !playingRef.current) {
+    if (
+      !video ||
+      !currentSegment ||
+      !playingRef.current ||
+      completedRef.current
+    ) {
       return;
     }
 
     const segmentEnd =
       (currentSegment.start || 0) +
-      currentSegment.duration * video.playbackRate;
+      currentSegment.duration * (video.playbackRate || 1);
 
-    if (video.currentTime >= segmentEnd - 0.08) {
-      if (segmentIndex < segments.length - 1) {
-        setSegmentIndex((previous) => previous + 1);
-      } else {
-        finishTrailer();
-      }
+    if (video.currentTime >= segmentEnd - 0.05) {
+      moveToNextSegment();
     }
+  }
+
+  function handleAudioEnded() {
+    stopAudio({ reset: true });
+  }
+
+  function handleAudioError() {
+    stopAudio({ reset: false });
+    console.warn("Background music could not be loaded.");
   }
 
   function playTrailer() {
     if (!segments.length) return;
 
-    setVideoError(false);
+    const sessionId = ++playbackSessionRef.current;
+    const isReplay = completedRef.current;
 
-    if (completed) {
+    setVideoError(false);
+    playingRef.current = true;
+    completedRef.current = false;
+    segmentSwitchingRef.current = false;
+    setHasStarted(true);
+    setPlaying(true);
+
+    if (isReplay) {
+      segmentIndexRef.current = 0;
       setSegmentIndex(0);
       setCompleted(false);
+      setTransitionClass("");
 
-      if (audioRef.current) {
-        audioRef.current.currentTime = 0;
+      const video = videoRef.current;
+      const firstSegment = segments[0];
+
+      if (video && firstSegment) {
+        try {
+          video.currentTime = firstSegment.start || 0;
+        } catch {
+          // Will be reset in handleVideoReady when metadata loads
+        }
+        applySegmentVisuals(video, firstSegment);
+
+        if (video.readyState >= 1) {
+          attemptVideoPlay(video, sessionId);
+        }
       }
 
-      timelineRef.current?.restart();
+      timelineRef.current?.restart(true);
+      startAudio(true);
     } else {
+      const video = videoRef.current;
+      const activeSegment = segments[segmentIndexRef.current];
+
+      if (video && activeSegment) {
+        applySegmentVisuals(video, activeSegment);
+
+        if (video.readyState >= 1) {
+          attemptVideoPlay(video, sessionId);
+        }
+      }
+
       timelineRef.current?.play();
+      startAudio(false);
     }
-
-    if (audioRef.current) {
-      audioRef.current.volume = 0.3;
-      audioRef.current.play().catch((error) => {
-        console.warn("Background music could not be played:", error);
-      });
-    }
-
-    playingRef.current = true;
-    setPlaying(true);
   }
 
   function pauseTrailer() {
+    playbackSessionRef.current += 1;
     playingRef.current = false;
+    segmentSwitchingRef.current = false;
+
     videoRef.current?.pause();
-    audioRef.current?.pause();
+    stopAudio({ reset: false });
     timelineRef.current?.pause();
+
     setPlaying(false);
   }
+
+  const showPosterTitle = !playing && (!hasStarted || completed);
+  const playButtonLabel = completed
+    ? "Replay trailer"
+    : hasStarted
+      ? "Resume trailer"
+      : "Play trailer";
 
   return (
     <div className="trailer-container">
       <div
-        className={`trailer-stage style-${trailer.style}`}
+        className={`trailer-stage style-${trailer.style}${playing ? " is-playing" : ""}`}
         ref={stageRef}
         style={{
-          background: `linear-gradient(135deg, ${trailer.palette.join(", ")})`,
+          background: `linear-gradient(135deg, ${palette.join(", ")})`,
         }}
       >
         {currentSegment && (
           <video
-            key={videoSrc}
+            key={`${trailerId}-${segmentIndex}-${currentSegment.clip}`}
             ref={videoRef}
             className={`trailer-video ${transitionClass}`}
             src={videoSrc}
             preload="auto"
-            poster={`/videos/thumbnails/${currentSegment.clip.replace(".mp4", ".jpg")}`}
+            poster={posterSrc}
+            muted
             playsInline
             onLoadedMetadata={handleVideoReady}
             onTimeUpdate={handleVideoTimeUpdate}
-            onError={() => setVideoError(true)}
+            onEnded={moveToNextSegment}
+            onError={handlePlaybackFailure}
           />
         )}
 
@@ -328,7 +718,9 @@ function TrailerPlayer({ movie }) {
           ref={audioRef}
           src={audioSrc}
           preload="auto"
-          loop
+          loop={false}
+          onEnded={handleAudioEnded}
+          onError={handleAudioError}
         />
 
         <div className="trailer-video-overlay" />
@@ -352,17 +744,18 @@ function TrailerPlayer({ movie }) {
         <div className="trailer-title" ref={titleRef}>
           <h2>{movie.title}</h2>
         </div>
-        {!playing && (
+
+        {showPosterTitle && (
           <div className="trailer-poster-title">
             <h2>{movie.title}</h2>
           </div>
         )}
 
-        <span className="trailer-duration">00:08</span>
+        <span className="trailer-duration">{formattedDuration}</span>
       </div>
 
       <div className="trailer-controls">
-        <span>Generated cinematic trailer · 8 seconds</span>
+        <span>Generated cinematic trailer · {durationSeconds} seconds</span>
 
         {!playing ? (
           <button
@@ -370,13 +763,10 @@ function TrailerPlayer({ movie }) {
             onClick={playTrailer}
             disabled={!segments.length}
           >
-            {completed ? "Replay trailer" : "Play trailer"}
+            {playButtonLabel}
           </button>
         ) : (
-          <button
-            className="play-button"
-            onClick={pauseTrailer}
-          >
+          <button className="play-button" onClick={pauseTrailer}>
             Pause
           </button>
         )}
@@ -408,7 +798,7 @@ function MovieDetails({ movie }) {
         </div>
       </div>
 
-      <TrailerPlayer movie={movie} />
+      <TrailerPlayer key={movie.id} movie={movie} />
 
       <section className="review-section">
         <h3>Movie reviews</h3>
@@ -481,6 +871,7 @@ function App() {
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
 
     const timer = setTimeout(async () => {
       setLoading(true);
@@ -496,8 +887,13 @@ function App() {
           reviews: String(reviews),
         });
 
-        const response = await fetch(`${API_URL}?${params}`);
-        const result = await response.json();
+        const response = await fetch(`${API_URL}?${params}`, {
+          signal: controller.signal,
+        });
+        const result = await parseJsonResponse(
+          response,
+          "Unable to load movies"
+        );
 
         if (!response.ok || !result.success) {
           throw new Error(result.message || "Unable to load movies");
@@ -525,7 +921,7 @@ function App() {
         setHasMore(result.movies.length === PAGE_SIZE);
         setError("");
       } catch (err) {
-        if (!cancelled) {
+        if (!cancelled && err.name !== "AbortError") {
           setError(err.message);
 
           if (page === 1) {
@@ -542,6 +938,7 @@ function App() {
 
     return () => {
       cancelled = true;
+      controller.abort();
       clearTimeout(timer);
     };
   }, [seed, region, likes, reviews, page, view]);
@@ -550,7 +947,7 @@ function App() {
     if (view === "gallery") {
       window.scrollTo({
         top: 0,
-        behavior: "smooth",
+        behavior: "auto",
       });
     }
   }, [seed, region, likes, reviews, view]);
@@ -558,10 +955,15 @@ function App() {
   async function generateRandomSeed() {
     try {
       const response = await fetch(`${API_URL}/random-seed`);
-      const result = await response.json();
+      const result = await parseJsonResponse(
+        response,
+        "Could not generate a random seed"
+      );
 
       if (!response.ok || !result.success) {
-        throw new Error("Could not generate a random seed");
+        throw new Error(
+          result.message || "Could not generate a random seed"
+        );
       }
 
       setSeed(result.seed);

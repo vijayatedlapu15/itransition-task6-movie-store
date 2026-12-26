@@ -105,3 +105,68 @@ test("Maximum likes and reviews generate exactly ten", () => {
   assert.equal(movie.reviews, 10);
   assert.equal(movie.reviewList.length, 10);
 });
+
+test("Changing reviews does not change likes", () => {
+  const first = generateMovie(seed, region, 1, {
+    likes: 3.7,
+    reviews: 1,
+  });
+
+  const second = generateMovie(seed, region, 1, {
+    likes: 3.7,
+    reviews: 9,
+  });
+
+  assert.equal(first.likes, second.likes);
+});
+
+test("Different seeds produce different movie and trailer data", () => {
+  const first = generateMovie("seed-one-123456", region, 1);
+  const second = generateMovie("seed-two-654321", region, 1);
+
+  assert.notDeepStrictEqual(first.trailer, second.trailer);
+  assert.ok(
+    first.title !== second.title ||
+      first.year !== second.year ||
+      JSON.stringify(first.actors) !== JSON.stringify(second.actors)
+  );
+});
+
+test("Trailer configuration stays within valid bounds and uses unique clips", () => {
+  for (let index = 1; index <= 20; index++) {
+    const movie = generateMovie(seed, region, index);
+    const { trailer } = movie;
+
+    assert.ok(trailer.duration >= 5 && trailer.duration <= 10);
+    assert.ok(trailer.segments.length >= 2 && trailer.segments.length <= 3);
+
+    const uniqueClips = new Set(trailer.segments.map((s) => s.clip));
+    assert.equal(uniqueClips.size, trailer.segments.length);
+
+    const sum = trailer.segments.reduce((acc, s) => acc + s.duration, 0);
+    assert.ok(Math.abs(sum - trailer.duration) < 0.01);
+  }
+});
+
+test("Different regions produce distinct localized content and trailers", () => {
+  const enMovie = generateMovie(seed, "en-US", 1, { likes: 2, reviews: 2 });
+  const deMovie = generateMovie(seed, "de-DE", 1, { likes: 2, reviews: 2 });
+
+  assert.notEqual(enMovie.title, deMovie.title);
+  assert.notDeepStrictEqual(enMovie.actors, deMovie.actors);
+  assert.notEqual(enMovie.reviewList[0].text, deMovie.reviewList[0].text);
+  assert.notDeepStrictEqual(enMovie.trailer, deMovie.trailer);
+});
+
+test("Fractional likes follow expected probability trend", () => {
+  let fours = 0;
+  const total = 200;
+
+  for (let index = 1; index <= total; index++) {
+    const movie = generateMovie(seed, region, index, { likes: 3.7, reviews: 0 });
+    assert.ok(movie.likes === 3 || movie.likes === 4);
+    if (movie.likes === 4) fours++;
+  }
+
+  assert.ok(fours > 110 && fours < 170, `Expected ~140 fours, got ${fours}`);
+});

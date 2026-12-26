@@ -9,19 +9,26 @@ const DEFAULT_SEED = "itransition-task6-seed-2026";
 function isValidSeed(seed) {
     return (
         typeof seed === "string" &&
+        seed.trim().length > 0 &&
         Buffer.byteLength(seed, "utf8") >= 6
     );
 }
 
 
+function parseNumericParam(rawValue, fallback) {
+    if (rawValue === undefined) return fallback;
+    if (typeof rawValue !== "string" || rawValue.trim() === "") return NaN;
+    return Number(rawValue);
+}
+
 router.get("/", (req, res) => {
     try {
         const seed = req.query.seed || DEFAULT_SEED;
         const region = req.query.region || "en-US";
-        const page = Number(req.query.page ?? 1);
-        const limit = Number(req.query.limit ?? 10);
-        const likes = Number(req.query.likes ?? 0);
-        const reviews = Number(req.query.reviews ?? 0);
+        const page = parseNumericParam(req.query.page, 1);
+        const limit = parseNumericParam(req.query.limit, 10);
+        const likes = parseNumericParam(req.query.likes, 0);
+        const reviews = parseNumericParam(req.query.reviews, 0);
 
         if (!isValidSeed(seed)) {
             return res.status(400).json({
